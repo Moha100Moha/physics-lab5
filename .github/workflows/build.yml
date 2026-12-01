@@ -1,0 +1,32 @@
+name: Build
+
+# Запускать сборку на каждый коммит (push) и на каждый pull request
+on:
+  push:
+  pull_request:
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false          # если упала одна ОС - остальные всё равно соберутся
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - name: Get the code
+        uses: actions/checkout@v4
+
+      # Только для Linux: ставим пакет разработчика SFML.
+      # На Windows и macOS SFML скачается и соберётся сам (FetchContent в CMakeLists)
+      - name: Install SFML (Linux only)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libsfml-dev
+
+      - name: Configure (CMake)
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build
+        run: cmake --build build --config Release
