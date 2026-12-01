@@ -1,32 +1,82 @@
-name: Build
+name: Release
 
-# Запускать сборку на каждый коммит (push) и на каждый pull request
+# Запускать на каждый коммит (push)
 on:
   push:
-  pull_request:
 
 jobs:
-  build:
-    strategy:
-      fail-fast: false          # если упала одна ОС - остальные всё равно соберутся
-      matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
-
+  # ---------- Сборка под Windows ----------
+  build-windows:
+    runs-on: windows-latest
     steps:
       - name: Get the code
         uses: actions/checkout@v4
 
-      # Только для Linux: ставим пакет разработчика SFML.
-      # На Windows и macOS SFML скачается и соберётся сам (FetchContent в CMakeLists)
-      - name: Install SFML (Linux only)
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libsfml-dev
-
       - name: Configure (CMake)
-        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+        run: cmake -S . -B build
 
       - name: Build
         run: cmake --build build --config Release
+
+      - name: Package
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path dist | Out-Null
+          Copy-Item build/Release/physics.exe dist/
+          Copy-Item data dist/data -Recurse
+          Compress-Archive -Path dist/* -DestinationPath physics-windows.zip
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: physics-windows
+          path: physics-windows.zip
+
+  # ---------- Сборка под macOS ----------
+  build-macos:
+    runs-on: macos-latest
+    steps:
+      - name: Get the code
+        uses: actions/checkout@v4
+
+      - name: Configure (CMake)
+        run: cmake -S . -B build
+
+      - name: Build
+        run: cmake --build build
+
+      - name: Package
+        run: |
+          mkdir dist
+          cp build/physics dist/
+          cp -r data dist/data
+          cd dist && zip -r ../physics-macos.zip .
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: physics-macos
+          path: physics-macos.zip
+
+  # ---------- Создание релиза (после обеих сборок) ----------
+  create-release:
+    needs: [build-windows, build-macos]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "v${{ github.run_number }}" artifacts/*.zip \
+            --repo "${{ github.repository }}" \
+            --target "${{ github.sha }}" \
+            --title "Build ${{ github.run_number }}" \
+            --notes "Automatic build for Windows and macOS (commit ${{ github.sha }})"
